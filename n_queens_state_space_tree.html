@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N-Queens state space tree</title>
+<style>
+:root{
+  --text-primary:#1f1e1d; --text-secondary:#6b6a65;
+  --border:#e0ded6; --border-strong:#b9b7ad;
+  --surface-2:#ffffff; --bg-neutral:#EDEBE4;
+  --bg-warning:#FAEEDA; --text-warning:#854F0B; --border-warning:#BA7517;
+  --bg-danger:#FCEBEB;  --text-danger:#A32D2D;  --border-danger:#E24B4A;
+  --bg-success:#EAF3DE; --text-success:#27500A; --border-success:#639922;
+  --radius:8px; --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --text-primary:#f1efe8; --text-secondary:#a8a69d;
+    --border:#3a3935; --border-strong:#5f5e5a;
+    --surface-2:#2a2927; --bg-neutral:#1f1e1c;
+    --bg-warning:#633806; --text-warning:#FAC775; --border-warning:#EF9F27;
+    --bg-danger:#791F1F;  --text-danger:#F7C1C1;  --border-danger:#F09595;
+    --bg-success:#27500A; --text-success:#C0DD97; --border-success:#97C459;
+  }
+}
+body{font-family:var(--font-sans);color:var(--text-primary);background:Canvas;margin:0;padding:16px;max-width:760px;margin-inline:auto}
+button,select{font:inherit;font-size:14px;padding:8px 10px;border:0.5px solid var(--border-strong);border-radius:var(--radius);background:transparent;color:var(--text-primary)}
+button{cursor:pointer}
+input[type=range]{width:100%}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 12px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 12px}
+label{font-size:13px;color:var(--text-secondary)}
+label select{width:100%;margin-top:4px}
+.metric{background:var(--bg-neutral);border-radius:var(--radius);padding:10px 12px}
+.metric .l{font-size:12px;color:var(--text-secondary)}
+.metric .v{font-size:20px;font-weight:600}
+.lg{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid var(--border-strong);vertical-align:-1px}
+#wrap{overflow-x:auto;border:0.5px solid var(--border-strong);border-radius:var(--radius);margin:0 0 8px}
+svg text{font-family:var(--font-sans)}
+</style>
+</head>
+<body>
+<div class="two">
+  <label>Board size
+    <select id="nsel"><option value="4">4 × 4</option><option value="5">5 × 5</option><option value="6">6 × 6</option></select>
+  </label>
+  <label>Speed
+    <select id="ssel"><option value="900">Slow</option><option value="500" selected>Normal</option><option value="200">Fast</option><option value="60">Very fast</option></select>
+  </label>
+</div>
+
+<div id="cap" style="font-size:14px;line-height:1.5;min-height:66px;margin:0 0 8px"></div>
+<div id="wrap"><div id="tree"></div></div>
+
+<div style="display:flex;gap:14px;justify-content:center;font-size:12px;color:var(--text-secondary);margin:0 0 12px;flex-wrap:wrap">
+  <span><span class="lg" style="background:var(--bg-warning)"></span> trying</span>
+  <span><span class="lg" style="background:var(--bg-danger)"></span> pruned</span>
+  <span><span class="lg" style="background:var(--bg-success)"></span> safe</span>
+  <span><span class="lg" style="background:var(--bg-neutral)"></span> backtracked</span>
+</div>
+
+<div class="three">
+  <div class="metric"><div class="l">Nodes tried</div><div class="v" id="m1">0</div></div>
+  <div class="metric"><div class="l">Pruned</div><div class="v" id="m2">0</div></div>
+  <div class="metric"><div class="l">Solutions</div><div class="v" id="m3">0</div></div>
+</div>
+
+<input type="range" id="sl" min="0" max="1" step="1" value="0" aria-label="Step">
+<div id="stp" style="font-size:12px;color:var(--text-secondary);text-align:center;margin:4px 0 8px"></div>
+
+<div style="display:flex;align-items:center;gap:8px">
+  <button id="back" aria-label="Previous step">&larr;</button>
+  <button id="play" style="flex:1"></button>
+  <button id="next" aria-label="Next step">&rarr;</button>
+</div>
+
+<script>
+// Each tree node = one attempt to put a queen in column `col` of row `row`.
+// Root = empty board. Depth of a node = number of the row it fills (root is depth 0).
+var N = 4, nodes = [], ev = [], step = 0, timer = null, SLOT = 30, RY = 54, R = 12;
+
+function build(n){
+  nodes = [{id: 0, parent: -1, row: -1, col: -1, kids: [], x: 0}];
+  ev = [];
+  var q = [];
+
+  function path(id){                                  // columns of the queens on the path to node id
+    var p = [];
+    while (id > 0){ p.unshift(nodes[id].col + 1); id = nodes[id].parent; }
+    return p;
+  }
+
+  function dfs(row, pid){                              // returns true if a solution was found below
+    var found = false;
+    for (var c = 0; c < n; c++){
+      var node = {id: nodes.length, parent: pid, row: row, col: c, kids: []};
+      nodes.push(node); nodes[pid].kids.push(node.id);
+      ev.push({t: 'try', n: node.id, cap: 'Row ' + (row + 1) + ': try column ' + (c + 1) + (row ? ' after queens at columns (' + path(pid).join(', ') + ').' : '.')});
+
+      var bad = null;
+      for (var r = 0; r < row; r++){
+        if (q[r] == c){ bad = [r, q[r], 'same column']; break; }
+        if (Math.abs(q[r] - c) == row - r){ bad = [r, q[r], 'same diagonal']; break; }
+      }
+      if (bad){
+        ev.push({t: 'conflict', n: node.id, cap: 'Conflict with the queen in row ' + (bad[0] + 1) + ', column ' + (bad[1] + 1) + ' (' + bad[2] + '). Prune this branch: nothing below it is explored.'});
+        continue;
+      }
+      q[row] = c;
+      ev.push({t: 'place', n: node.id, cap: 'Safe. Queens are now at columns (' + path(node.id).join(', ') + ')' + (row + 1 < n ? '. Go deeper to row ' + (row + 2) + '.' : '.')});
+      var sub = false;
+      if (row + 1 == n){
+        sub = true;
+        ev.push({t: 'sol', n: node.id, sol: true, cap: 'Solution found: columns (' + path(node.id).join(', ') + '). Keep searching for more.'});
+      } else {
+        sub = dfs(row + 1, node.id);
+      }
+      q[row] = -1;
+      if (sub){ found = true; if (row + 1 < n) ev.push({t: 'sol', n: node.id, cap: 'This subtree contained a solution. Move on to the next sibling.'}); }
+      else ev.push({t: 'back', n: node.id, cap: 'Every option under this node fails. Backtrack to row ' + (row + 1) + ' and try the next column.'});
+    }
+    return found;
+  }
+  dfs(0, 0);
+
+  var leaf = 0;                                        // tidy layout: leaves left to right, parents centred
+  (function place(id){
+    var k = nodes[id].kids;
+    if (!k.length){ nodes[id].x = 20 + SLOT * leaf++; return; }
+    k.forEach(place);
+    nodes[id].x = (nodes[k[0]].x + nodes[k[k.length - 1]].x) / 2;
+  })(0);
+  nodes.forEach(function(nd){ nd.y = 24 + (nd.row + 1) * RY; });
+  nodes.width = 40 + SLOT * (leaf - 1);
+}
+
+function draw(){
+  var W = Math.max(nodes.width, 300), H = 24 + (N + 1) * RY;
+  var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img"><title>N-Queens state space tree</title>';
+  nodes.forEach(function(nd){
+    if (nd.parent < 0) return;
+    var p = nodes[nd.parent];
+    s += '<line class="e" data-n="' + nd.id + '" x1="' + p.x + '" y1="' + (p.y + R) + '" x2="' + nd.x + '" y2="' + (nd.y - R) + '" stroke-width="1"/>';
+  });
+  nodes.forEach(function(nd){
+    s += '<g class="nd" data-n="' + nd.id + '"><circle cx="' + nd.x + '" cy="' + nd.y + '" r="' + R + '" stroke-width="1"/>' +
+         '<text x="' + nd.x + '" y="' + nd.y + '" text-anchor="middle" dominant-baseline="central" font-size="11">' + (nd.id ? nd.col + 1 : '·') + '</text></g>';
+  });
+  for (var r = 0; r < N; r++)
+    s += '<text x="4" y="' + (24 + (r + 1) * RY - 16) + '" font-size="10" fill="var(--text-secondary)">row ' + (r + 1) + '</text>';
+  document.getElementById('tree').innerHTML = s + '</svg>';
+}
+
+var ST = {
+  try:      ['var(--bg-warning)', 'var(--border-warning)', 'var(--text-warning)'],
+  conflict: ['var(--bg-danger)',  'var(--border-danger)',  'var(--text-danger)'],
+  place:    ['var(--bg-success)', 'var(--border-success)', 'var(--text-success)'],
+  back:     ['var(--bg-neutral)', 'var(--border-strong)',  'var(--text-secondary)'],
+  sol:      ['var(--bg-success)', 'var(--border-success)', 'var(--text-success)'],
+  none:     ['transparent', 'var(--border-strong)', 'var(--text-secondary)']
+};
+
+function upd(){
+  var status = {}, seen = {}, pruned = 0, sols = 0, tried = 0;
+  for (var i = 0; i <= step; i++){
+    var e = ev[i]; status[e.n] = e.t; seen[e.n] = 1;
+    if (e.t == 'try') tried++;
+    if (e.t == 'conflict') pruned++;
+    if (e.sol) sols++;
+  }
+  var cur = ev[step].n, onPath = {};
+  for (var id = cur; id > 0; id = nodes[id].parent) onPath[id] = 1;
+
+  document.querySelectorAll('#tree .nd').forEach(function(g){
+    var id = +g.dataset.n, st = id == 0 ? 'sol' : (status[id] || 'none');
+    var vis = id == 0 || seen[id];
+    g.style.opacity = vis ? 1 : 0;
+    var c = ST[st], circ = g.firstChild, txt = g.lastChild;
+    circ.setAttribute('fill', c[0]);
+    circ.setAttribute('stroke', c[1]);
+    circ.setAttribute('stroke-width', id == cur ? 2.5 : 1);
+    txt.setAttribute('fill', c[2]);
+  });
+  document.querySelectorAll('#tree .e').forEach(function(l){
+    var id = +l.dataset.n;
+    l.style.opacity = seen[id] ? 1 : 0;
+    l.setAttribute('stroke', onPath[id] ? 'var(--text-secondary)' : 'var(--border-strong)');
+    l.setAttribute('stroke-width', onPath[id] ? 2 : 1);
+  });
+
+  var wrap = document.getElementById('wrap');
+  wrap.scrollLeft = nodes[cur].x - wrap.clientWidth / 2;
+
+  document.getElementById('cap').textContent = ev[step].cap;
+  document.getElementById('m1').textContent = tried;
+  document.getElementById('m2').textContent = pruned;
+  document.getElementById('m3').textContent = sols;
+  document.getElementById('sl').value = step;
+  document.getElementById('stp').textContent = 'Step ' + (step + 1) + ' of ' + ev.length;
+  var end = step >= ev.length - 1;
+  document.getElementById('play').innerHTML = timer ? '&#10074;&#10074; Pause' : (end ? '&#8635; Replay' : '&#9654; Play');
+}
+
+function stop(){ if (timer){ clearInterval(timer); timer = null; } }
+function init(n){
+  stop(); N = n; build(n); step = 0; draw();
+  document.getElementById('sl').max = ev.length - 1;
+  upd();
+}
+function tick(){
+  if (step < ev.length - 1) step++;
+  if (step >= ev.length - 1) stop();
+  upd();
+}
+function start(){ stop(); timer = setInterval(tick, +document.getElementById('ssel').value); }
+
+document.getElementById('nsel').onchange = function(){ init(+this.value); };
+document.getElementById('ssel').onchange = function(){ if (timer) start(); };
+document.getElementById('next').onclick = function(){ stop(); if (step < ev.length - 1) step++; upd(); };
+document.getElementById('back').onclick = function(){ stop(); if (step > 0) step--; upd(); };
+document.getElementById('sl').oninput = function(){ stop(); step = +this.value; upd(); };
+document.getElementById('play').onclick = function(){
+  if (timer){ stop(); upd(); return; }
+  if (step >= ev.length - 1) step = 0;
+  upd(); start(); upd();
+};
+
+init(4);
+</script>
+</body>
+</html>
